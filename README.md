@@ -6,30 +6,42 @@
 
 ## 使用方法
 
-使用方法有两种：使用直接编译好的可执行文件，或使用 Docker 运行。
+可以直接运行可执行文件，也可以使用 Docker。启动后，在浏览器中打开 [http://localhost:8080](http://localhost:8080) 即可阅读。
 
-方法一：在[Release 页面](https://github.com/soulteary/forever-coolshell/releases/)下载适合你的操作系统的可执行文件后，使用下面的命令运行即可。
+### 直接运行
+
+从 [GitHub Releases](https://github.com/soulteary/forever-coolshell/releases/latest) 下载适合你电脑的压缩包。macOS 选择 `darwin`，Linux 选择 `linux`。处理器架构为 x86-64 时选择 `amd64`，为 ARM64 时选择 `arm64`。进入解压后的目录，运行以下命令。
 
 ```bash
 ./coolshell
 ```
 
-方法二：使用 Docker 下载镜像之后，指定合适的端口号，一键启动容器即可。
+### 使用 Docker
+
+[Docker Hub](https://hub.docker.com/r/soulteary/forever-coolshell/tags) 上的 `v1.0.1` 和 `latest` 均支持 `linux/amd64` 和 `linux/arm64`。Docker 会自动选择与当前平台匹配的镜像。
+
+要固定使用 `v1.0.1`，运行以下命令。
 
 ```bash
-# 下载镜像
-docker pull soulteary/forever-coolshell:v1.0.0
-# 启动镜像
-docker run --rm -it -p 8080:8080 soulteary/forever-coolshell:v1.0.0
+docker run --rm -p 8080:8080 soulteary/forever-coolshell:v1.0.1
 ```
 
-网站电子存档默认使用 `8080` 端口，如需改变端口，请指定环境变量 `PORT`，如：
+要在每次启动时拉取最新版本，使用 `latest` 标签并加上 `--pull=always`。
 
 ```bash
-# 直接运行
+docker run --rm --pull=always -p 8080:8080 soulteary/forever-coolshell:latest
+```
+
+### 自定义端口
+
+默认端口是 `8080`。如需通过 [http://localhost:10240](http://localhost:10240) 访问，可根据运行方式选择以下命令。
+
+```bash
+# 直接运行时，用 PORT 指定监听端口
 PORT=10240 ./coolshell
-# 使用容器运行
-docker run --rm -it -e PORT=10240 -p 10240:10240 soulteary/forever-coolshell:v1.0.0
+
+# 使用 Docker 时，只需将宿主机的 10240 端口映射到容器的 8080 端口
+docker run --rm -p 10240:8080 soulteary/forever-coolshell:v1.0.1
 ```
 
 ## 最后
