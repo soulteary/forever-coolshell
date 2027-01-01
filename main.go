@@ -1,57 +1,119 @@
 package main
 
 import (
+	"compress/gzip"
 	"embed"
-	"fmt"
+	"io"
 	"io/fs"
 	"log"
+	"mime"
 	"net/http"
 	"os"
 	"strconv"
-
-	"github.com/gin-contrib/gzip"
-	"github.com/gin-gonic/gin"
+	"strings"
+	"sync"
 )
 
-//go:embed all:assets
-var Assets embed.FS
+//go:embed all:assets all:content/haoel all:content/articles all:content/list all:uploads
+var site embed.FS
 
-//go:embed all:content/haoel
-var Author embed.FS
+type archiveFS struct{ fs.FS }
 
-//go:embed all:content/articles
-var Articles embed.FS
+func (f archiveFS) Open(name string) (fs.File, error) {
+	// Article 5075 uses an en dash in an image URL, which go:embed rejects in file names.
+	return f.FS.Open(strings.ReplaceAll(name, "-–-", "-"))
+}
 
-//go:embed all:content/list
-var List embed.FS
+func newHandler() http.Handler {
+	mux := http.NewServeMux()
+	for prefix, dir := range map[string]string{
+		"/assets":   "assets",
+		"/haoel":    "content/haoel",
+		"/articles": "content/articles",
+		"/page":     "content/list",
+		"/uploads":  "uploads",
+	} {
+		files, err := fs.Sub(site, dir)
+		if err != nil {
+			panic(err)
+		}
+		mux.Handle(prefix+"/", http.StripPrefix(prefix, http.FileServer(http.FS(archiveFS{files}))))
+	}
 
-//go:embed all:uploads
-var Uploads embed.FS
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		res := &response{ResponseWriter: w, req: r}
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/":
+			http.Redirect(res, r, "/page/1.html", http.StatusFound)
+		case r.Method == http.MethodGet || r.Method == http.MethodHead:
+			mux.ServeHTTP(res, r)
+		default:
+			http.NotFound(res, r)
+		}
+		if res.gz != nil {
+			res.gz.Close()
+			res.gz.Reset(io.Discard)
+			gzipWriters.Put(res.gz)
+		}
+		log.Printf("%s %s %q %d", r.RemoteAddr, r.Method, r.URL.Path, res.status)
+	})
+}
+
+var gzipWriters = sync.Pool{New: func() any { return gzip.NewWriter(io.Discard) }}
+
+type response struct {
+	http.ResponseWriter
+	req    *http.Request
+	status int
+	gz     *gzip.Writer
+}
+
+func (w *response) WriteHeader(status int) {
+	if w.status != 0 {
+		return
+	}
+	w.status = status
+	h := w.Header()
+	if status == http.StatusOK && strings.HasPrefix(h.Get("Content-Type"), "text/") {
+		h.Add("Vary", "Accept-Encoding")
+		// Range offsets and the original Content-Length refer to uncompressed bytes.
+		if w.req.Method == http.MethodGet && w.req.Header.Get("Range") == "" && acceptsGzip(w.req.Header) {
+			h.Del("Content-Length")
+			h.Set("Content-Encoding", "gzip")
+			w.gz = gzipWriters.Get().(*gzip.Writer)
+			w.gz.Reset(w.ResponseWriter)
+		}
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *response) Write(p []byte) (int, error) {
+	if w.status == 0 {
+		w.WriteHeader(http.StatusOK)
+	}
+	if w.gz != nil {
+		return w.gz.Write(p)
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func acceptsGzip(h http.Header) bool {
+	for _, item := range strings.Split(strings.Join(h.Values("Accept-Encoding"), ","), ",") {
+		encoding, params, err := mime.ParseMediaType(item)
+		if err != nil || encoding != "gzip" {
+			continue
+		}
+		q, ok := params["q"]
+		if !ok {
+			return true
+		}
+		weight, err := strconv.ParseFloat(q, 64)
+		return err == nil && weight > 0 && weight <= 1
+	}
+	return false
+}
 
 func main() {
-	gin.SetMode(gin.ReleaseMode)
-	r := gin.Default()
-	r.Use(gzip.Gzip(gzip.DefaultCompression))
-
-	r.GET("/", func(c *gin.Context) {
-		c.Redirect(http.StatusFound, "/page/1.html")
-	})
-
-	assets, _ := fs.Sub(Assets, "assets")
-	r.StaticFS("/assets", http.FS(assets))
-
-	author, _ := fs.Sub(Author, "content/haoel")
-	r.StaticFS("/haoel", http.FS(author))
-
-	articles, _ := fs.Sub(Articles, "content/articles")
-	r.StaticFS("/articles", http.FS(articles))
-
-	page, _ := fs.Sub(List, "content/list")
-	r.StaticFS("/page", http.FS(page))
-
-	uploads, _ := fs.Sub(Uploads, "uploads")
-	r.StaticFS("/uploads", http.FS(uploads))
-
 	log.Println("[酷壳 Cool Shell Forever 电子存档]")
 	log.Println()
 	log.Println("芝兰生于深谷，不以无人而不芳")
@@ -69,11 +131,11 @@ func main() {
 	if err != nil {
 		log.Println("使用默认端口", port)
 	} else {
-		port = fmt.Sprintf("%d", p)
+		port = strconv.FormatInt(p, 10)
 		log.Println("使用指定端口", port)
 	}
 
-	if err := r.Run(":" + port); err != nil {
+	if err := http.ListenAndServe(":"+port, newHandler()); err != nil {
 		log.Fatal(err)
 	}
 }
